@@ -24,7 +24,9 @@ permissions:
 jobs:
   version-bump:
     runs-on: ubuntu-latest
-    # One bump at a time per repo and branch; a queued run starts after, on the newer tip
+    # One bump at a time per repo and branch; a queued run starts after, on the newer tip.
+    # GitHub keeps only one pending run per group, so a burst of merges may give fewer bumps.
+    # Callers must not use this group name on their own job: that deadlocks the run.
     concurrency:
       group: versioneer-${{ github.repository }}-${{ inputs.ref || github.ref_name }}
       cancel-in-progress: false
@@ -34,6 +36,11 @@ jobs:
       VERSION_KEY: ${{ inputs.version_key }}
 
     steps:
+      - name: Refuse to bump a tag
+        if: ${{ inputs.ref == '' && github.ref_type == 'tag' }}
+        run: |
+          echo "::error::Started from tag $TARGET_BRANCH; pass a branch as 'ref'"
+          exit 1
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.TARGET_BRANCH }}
@@ -68,7 +75,7 @@ jobs:
             fi
             echo "Push to $TARGET_BRANCH was rejected (attempt $attempt), retrying on the new tip"
             git fetch origin "$TARGET_BRANCH"
-            git reset --hard "origin/$TARGET_BRANCH"
+            git reset --hard FETCH_HEAD
           done
           echo "::error::Could not push the version bump to $TARGET_BRANCH"
           exit 1
