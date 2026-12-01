@@ -9,9 +9,14 @@ on:
         type: string
       version_key:
         description: "The key in the metadata file that contains the version (e.g., .version)"
-        required: true
+        required: false
         type: string
         default: '.version'
+      ref:
+        description: "Branch to bump. Empty means the branch that triggered the caller. Set it for workflow_run callers, which always start on the default branch."
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: write
@@ -19,9 +24,19 @@ permissions:
 jobs:
   version-bump:
     runs-on: ubuntu-latest
+    # One bump at a time per repo and branch; a queued run starts after, on the newer tip
+    concurrency:
+      group: versioneer-${{ github.repository }}-${{ inputs.ref || github.ref_name }}
+      cancel-in-progress: false
+    env:
+      TARGET_BRANCH: ${{ inputs.ref || github.ref_name }}
+      METADATA_FILE: ${{ inputs.metadata_file }}
+      VERSION_KEY: ${{ inputs.version_key }}
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TARGET_BRANCH }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
@@ -29,29 +44,38 @@ jobs:
       - name: Bump version in metadata file
         id: bump_version
         run: |
-          # Get the current version from the metadata file
-          current_version=$(jq -r '${{ inputs.version_key }}' ${{ inputs.metadata_file }})
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
 
-          # Calculate new version by incrementing the rightmost value by 1
-          new_version=$(python -c "version_parts = '$current_version'.rsplit('.', 1); version_parts[-1] = str(int(version_parts[-1]) + 1); print('.'.join(version_parts))")
+          bump() {
+            current_version=$(jq -r "$VERSION_KEY" "$METADATA_FILE")
+            # Increment the rightmost part by 1
+            new_version=$(python -c "import sys; p = sys.argv[1].rsplit('.', 1); p[-1] = str(int(p[-1]) + 1); print('.'.join(p))" "$current_version")
+            jq --arg ver "$new_version" "$VERSION_KEY = \$ver" "$METADATA_FILE" > temp.json
+            mv temp.json "$METADATA_FILE"
+            git add "$METADATA_FILE"
+            git commit -m "Increment version to $new_version"
+          }
 
-          # Update the metadata file with the new version
-          jq --arg ver $new_version '${{ inputs.version_key }} = $ver' ${{ inputs.metadata_file }} > temp.json
-          mv temp.json ${{ inputs.metadata_file }}
+          # A push that lands while this job runs makes ours non-fast-forward: re-read the version and retry
+          for attempt in 1 2 3; do
+            bump
+            if git push origin "HEAD:refs/heads/$TARGET_BRANCH"; then
+              echo "old_version=$current_version" >> "$GITHUB_OUTPUT"
+              echo "new_version=$new_version" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "Push to $TARGET_BRANCH was rejected (attempt $attempt), retrying on the new tip"
+            git fetch origin "$TARGET_BRANCH"
+            git reset --hard "origin/$TARGET_BRANCH"
+          done
+          echo "::error::Could not push the version bump to $TARGET_BRANCH"
+          exit 1
 
-          # Configure Git user info for this commit
-          git config --global user.name "github-actions[bot]"
-          git config --global user.email "github-actions[bot]@users.noreply.github.com"
-
-          # Commit and push changes
-          git add ${{ inputs.metadata_file }}
-          git commit -m "Increment version to $new_version" || echo "No changes to commit"
-          git push
-
-          echo "old_version=$current_version" >> $GITHUB_OUTPUT
-          echo "new_version=$new_version" >> $GITHUB_OUTPUT
-          
       - name: Show version bump annotation
-        # This step uses the output from the "bump_version" step
+        env:
+          OLD_VERSION: ${{ steps.bump_version.outputs.old_version }}
+          NEW_VERSION: ${{ steps.bump_version.outputs.new_version }}
         run: |
-          echo "::notice title=Version Bump::Incrementing version from ${{ steps.bump_version.outputs.old_version }} to ${{ steps.bump_version.outputs.new_version }}"
+          echo "::notice title=Version Bump::$TARGET_BRANCH: $OLD_VERSION -> $NEW_VERSION"
