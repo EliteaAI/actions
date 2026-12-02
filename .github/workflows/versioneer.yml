@@ -44,9 +44,6 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.TARGET_BRANCH }}
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
 
       - name: Bump version in metadata file
         id: bump_version
@@ -58,7 +55,12 @@ jobs:
           bump() {
             current_version=$(jq -r "$VERSION_KEY" "$METADATA_FILE")
             # Increment the rightmost part by 1
-            new_version=$(python -c "import sys; p = sys.argv[1].rsplit('.', 1); p[-1] = str(int(p[-1]) + 1); print('.'.join(p))" "$current_version")
+            last="${current_version##*.}"
+            if [[ "$current_version" == *.* ]]; then
+              new_version="${current_version%.*}.$((10#$last + 1))"
+            else
+              new_version="$((10#$last + 1))"
+            fi
             jq --arg ver "$new_version" "$VERSION_KEY = \$ver" "$METADATA_FILE" > temp.json
             mv temp.json "$METADATA_FILE"
             git add "$METADATA_FILE"
