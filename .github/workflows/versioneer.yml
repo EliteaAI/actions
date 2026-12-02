@@ -36,53 +36,43 @@ jobs:
       VERSION_KEY: ${{ inputs.version_key }}
 
     steps:
-      - name: Refuse to bump a tag
-        if: ${{ inputs.ref == '' && github.ref_type == 'tag' }}
-        run: |
-          echo "::error::Started from tag $TARGET_BRANCH; pass a branch as 'ref'"
-          exit 1
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.TARGET_BRANCH }}
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.13'
 
       - name: Bump version in metadata file
         id: bump_version
         run: |
-          set -euo pipefail
+          # Get the current version from the metadata file
+          current_version=$(jq -r "$VERSION_KEY" "$METADATA_FILE")
+
+          # Calculate new version by incrementing the rightmost value by 1
+          last="${current_version##*.}"
+          if [[ "$current_version" == *.* ]]; then
+            new_version="${current_version%.*}.$((10#$last + 1))"
+          else
+            new_version="$((10#$last + 1))"
+          fi
+
+          # Update the metadata file with the new version
+          jq --arg ver "$new_version" "$VERSION_KEY = \$ver" "$METADATA_FILE" > temp.json
+          mv temp.json "$METADATA_FILE"
+
+          # Configure Git user info for this commit
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
 
-          bump() {
-            current_version=$(jq -r "$VERSION_KEY" "$METADATA_FILE")
-            # Increment the rightmost part by 1
-            new_version=$(python -c "import sys; p = sys.argv[1].rsplit('.', 1); p[-1] = str(int(p[-1]) + 1); print('.'.join(p))" "$current_version")
-            jq --arg ver "$new_version" "$VERSION_KEY = \$ver" "$METADATA_FILE" > temp.json
-            mv temp.json "$METADATA_FILE"
-            git add "$METADATA_FILE"
-            git commit -m "Increment version to $new_version"
-          }
+          # Commit and push changes
+          git add "$METADATA_FILE"
+          git commit -m "Increment version to $new_version" || echo "No changes to commit"
+          git push origin "HEAD:refs/heads/$TARGET_BRANCH"
 
-          # A push that lands while this job runs makes ours non-fast-forward: re-read the version and retry
-          for attempt in 1 2 3; do
-            bump
-            if git push origin "HEAD:refs/heads/$TARGET_BRANCH"; then
-              echo "old_version=$current_version" >> "$GITHUB_OUTPUT"
-              echo "new_version=$new_version" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            echo "Push to $TARGET_BRANCH was rejected (attempt $attempt), retrying on the new tip"
-            git fetch origin "$TARGET_BRANCH"
-            git reset --hard FETCH_HEAD
-          done
-          echo "::error::Could not push the version bump to $TARGET_BRANCH"
-          exit 1
+          echo "old_version=$current_version" >> "$GITHUB_OUTPUT"
+          echo "new_version=$new_version" >> "$GITHUB_OUTPUT"
 
       - name: Show version bump annotation
         env:
           OLD_VERSION: ${{ steps.bump_version.outputs.old_version }}
           NEW_VERSION: ${{ steps.bump_version.outputs.new_version }}
         run: |
-          echo "::notice title=Version Bump::$TARGET_BRANCH: $OLD_VERSION -> $NEW_VERSION"
+          echo "::notice title=Version Bump::Incrementing version from $OLD_VERSION to $NEW_VERSION"
