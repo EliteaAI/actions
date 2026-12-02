@@ -1,0 +1,49 @@
+name: Python Tests
+
+on:
+  workflow_call: # This makes the workflow reusable
+    inputs:
+      test_command:
+        description: "Shell command that runs the tests, from the repository root"
+        required: false
+        type: string
+        default: 'python tests/run_tests.py -v'
+      requirements_file:
+        description: "Requirements file to install before the tests"
+        required: false
+        type: string
+        default: 'tests/requirements-dev.txt'
+      python_version:
+        description: "Python version to install"
+        required: false
+        type: string
+        default: '3.12'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: [self-hosted, Linux]
+    # Self-hosted runner: don't run code from fork PRs on it.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+    env:
+      REQUIREMENTS_FILE: ${{ inputs.requirements_file }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # actions/setup-python has no builds for the self-hosted runner's OS; uv brings its own Python.
+      - name: Set up Python
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: ${{ inputs.python_version }}
+          activate-environment: true
+
+      - name: Install dependencies
+        run: uv pip install -r "$REQUIREMENTS_FILE"
+
+      - name: Run tests
+        run: ${{ inputs.test_command }}
