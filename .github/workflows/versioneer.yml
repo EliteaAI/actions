@@ -23,7 +23,7 @@ permissions:
 
 jobs:
   version-bump:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux]
     # One bump at a time per repo and branch; a queued run starts after, on the newer tip.
     # GitHub keeps only one pending run per group, so a burst of merges may give fewer bumps.
     # Callers must not use this group name on their own job: that deadlocks the run.
