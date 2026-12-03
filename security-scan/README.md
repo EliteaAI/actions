@@ -1,6 +1,6 @@
 # AI code scan
 
-A reusable AI review of an Elitea repo for **logical** vulnerabilities that CodeQL and Dependabot don't find: broken permissions and roles, cross-project access, prompt injection, sandbox escapes and unsafe use of author input. Each repo calls the template, and findings go to **that repo's Security → Code scanning**, as two tools: `elitea-ai-scan / permissions` and `elitea-ai-scan / security`. Rollout: `configurations` first, then `elitea_core`, `elitea-sdk`, `indexer_worker` and `EliteaUI`. Issue: EliteaAI/elitea_issues#7746.
+A reusable AI review of an Elitea repo for **logical** vulnerabilities that CodeQL and Dependabot don't find: broken permissions and roles, cross-project access, prompt injection, sandbox escapes and unsafe use of author input. Each repo calls the template, and findings go to **that repo's Security → Code scanning**, as two tools: `elitea-ai-scan / permissions` and `elitea-ai-scan / security`. Rollout: `configurations` first (EliteaAI/configurations#123), then `elitea_core`, `elitea-sdk` and `EliteaUI`. Issue: EliteaAI/elitea_issues#7746.
 
 | File | What it is |
 |---|---|
@@ -8,7 +8,8 @@ A reusable AI review of an Elitea repo for **logical** vulnerabilities that Code
 | `scan.sh` | Runs one scan. CI and local runs use the same script |
 | `findings.schema.json` | Structured output |
 | `to-sarif.jq` | `findings.json` → SARIF for Code scanning |
-| `caller-example.yml` | The workflow to copy into each scanned repo |
+| `caller-example.yml` | The AI scan workflow to copy into each repo, as `.github/workflows/ai-code-scan.yml` |
+| `trivy-caller-example.yml` | The dependency scan workflow (Trivy) to copy into each repo, as `.github/workflows/dependency-scan.yml` |
 | `../.github/workflows/ai-code-scan.yml` | The reusable template (`workflow_call`) |
 
 ## Two modes
@@ -26,6 +27,7 @@ A reusable AI review of an Elitea repo for **logical** vulnerabilities that Code
 Each scanned repo has a small caller workflow that reuses the template in this repo, `../.github/workflows/ai-code-scan.yml`. Alerts go to that repo's own Security → Code scanning, so the paths exist there and GitHub shows the code.
 
 1. Copy `caller-example.yml` to `.github/workflows/ai-code-scan.yml` in the repo. It runs Monday 03:00 UTC, plus manual runs.
+   - Also copy `trivy-caller-example.yml` to `.github/workflows/dependency-scan.yml`. It runs Trivy (`trivy-fs.yml`) on dependency CVEs, on push to `main` and Monday 03:30 UTC, and reports to the same Code scanning under the `trivy-deps` category. It needs no secrets.
 2. In the repo's Settings → Secrets and variables → Actions, add the auth secrets. Better, add them once as **organization** secrets and give the repos access.
    - **Gateway (default for Elitea):**
      - `ANTHROPIC_BASE_URL`: the gateway URL. Keep it a secret: the workflows are public.
