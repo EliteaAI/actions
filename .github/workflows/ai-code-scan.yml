@@ -1,0 +1,118 @@
+name: AI code scan
+
+# Reusable workflow (EL-7746): an AI review of the calling repo for logical vulnerabilities with `claude -p`.
+# See security-scan/README.md (inputs, secrets, setup); security-scan/caller-example.yml is the caller.
+# Findings at min_severity and above go to the CALLER's Security -> Code scanning. Alerts are listed only for
+# users with write access; logs and the job summary show counts only.
+#
+# The scanner code (security-scan/) is checked out at the exact commit of this workflow file (job.workflow_sha),
+# so a caller that pins this workflow to a SHA also pins the scanner. Pin callers to a SHA, not @main.
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: "prs = PRs merged in the window; full = whole code under a path"
+        type: string
+        default: prs
+      arg:
+        description: "prs: window in days (default 7). full: path in the repo (default .)"
+        type: string
+        default: ""
+      model:
+        description: "Model name as the stage LiteLLM knows it, e.g. <project_id>_<model> (default: caller's vars.CLAUDE_MODEL, else claude-sonnet-5-5)"
+        type: string
+        default: ""
+      min_severity:
+        description: "Lowest severity uploaded to code scanning (default: caller's vars.SARIF_MIN_SEVERITY, else high)"
+        type: string
+        default: ""
+      max_run_usd:
+        description: "Spend cap for one scan, in USD (each claude call is also capped at 5)"
+        type: string
+        default: "25"
+    secrets:
+      # Claude Code talks to LiteLLM behind the stage deployment (<DEPLOYMENT_URL_STAGE>/llm/v1/messages).
+      # /llm is a public route on the platform, so a LiteLLM key passes through to LiteLLM as is.
+      ELITEA_API_KEY_STAGE:
+        description: "LiteLLM key for stage (sent as Authorization: Bearer)"
+        required: true
+      DEPLOYMENT_URL_STAGE:
+        description: "Stage deployment URL, e.g. https://<host>/ (a secret: no internal hostnames in public workflows)"
+        required: true
+
+permissions:
+  contents: read
+  pull-requests: read
+  security-events: write
+
+env:
+  CLAUDE_CODE_VERSION: "2.1.326"
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.mode == 'full' && 300 || 90 }}
+    # One scan per repo and mode at a time. Queued runs wait; a weekly run can't replace a queued manual full run.
+    concurrency:
+      group: ai-code-scan-${{ github.repository }}-${{ inputs.mode }}
+      cancel-in-progress: false
+    steps:
+      - name: Check out the scanned repo
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+          path: target
+
+      # job.workflow_repository / job.workflow_sha = this reusable workflow, not the caller (GitHub contexts docs).
+      # Read through toJSON(job): actionlint 1.7.12 does not know these properties yet.
+      - name: Resolve scanner commit
+        id: self
+        env:
+          JOB: ${{ toJSON(job) }}
+        run: |
+          repo=$(jq -r '.workflow_repository // empty' <<< "$JOB")
+          sha=$(jq -r '.workflow_sha // empty' <<< "$JOB")
+          if [ -z "$repo" ] || [ -z "$sha" ]; then echo "::error::job.workflow_sha is not available"; exit 1; fi
+          echo "repo=$repo" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Check out the scanner (same commit as this workflow)
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: ${{ steps.self.outputs.repo }}
+          ref: ${{ steps.self.outputs.sha }}
+          persist-credentials: false
+          sparse-checkout: security-scan
+          path: scanner
+
+      # The native installer is a shell script from claude.ai (version pinned, script not checksummed); the
+      # npm package below has registry integrity checks.
+      - name: Install Claude Code
+        run: npm install -g --no-fund --no-audit "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+
+      - name: Scan
+        env:
+          ELITEA_API_KEY_STAGE: ${{ secrets.ELITEA_API_KEY_STAGE }}
+          DEPLOYMENT_URL_STAGE: ${{ secrets.DEPLOYMENT_URL_STAGE }}
+          GH_TOKEN: ${{ github.token }}   # gh pr list/diff and the SARIF upload; not passed to claude
+          CLAUDE_MODEL: ${{ inputs.model || vars.CLAUDE_MODEL || 'claude-sonnet-5-5' }}
+          SARIF_MIN_SEVERITY: ${{ inputs.min_severity || vars.SARIF_MIN_SEVERITY || 'high' }}
+          MAX_RUN_USD: ${{ inputs.max_run_usd }}
+          TARGET_DIR: target
+          SCAN_OUT: ${{ runner.temp }}/out
+          REPO: ${{ github.repository }}
+          MODE: ${{ inputs.mode }}
+          ARG: ${{ inputs.arg }}
+          SARIF_UPLOAD_REPO: ${{ github.repository }}
+          SARIF_PATH_PREFIX: ""
+          SARIF_REF: refs/heads/${{ github.event.repository.default_branch }}
+        run: |
+          if [ -z "$ELITEA_API_KEY_STAGE" ] || [ -z "$DEPLOYMENT_URL_STAGE" ]; then
+            echo "::error::ELITEA_API_KEY_STAGE and DEPLOYMENT_URL_STAGE must be passed by the caller"; exit 1
+          fi
+          # Claude Code -> <deployment>/llm (LiteLLM): it appends /v1/messages. The trailing / of the URL is dropped.
+          export ANTHROPIC_BASE_URL="${DEPLOYMENT_URL_STAGE%/}/llm"
+          export ANTHROPIC_AUTH_TOKEN="$ELITEA_API_KEY_STAGE"
+          unset ELITEA_API_KEY_STAGE DEPLOYMENT_URL_STAGE
+          scanner/security-scan/scan.sh "$REPO" "$MODE" "$ARG" >> "$GITHUB_STEP_SUMMARY"

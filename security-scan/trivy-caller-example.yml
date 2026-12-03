@@ -1,0 +1,18 @@
+# Copy to .github/workflows/dependency-scan.yml in a repo (EL-7746).
+# Known CVEs in the repo's dependencies (Trivy, HIGH/CRITICAL, fixable only), to its Security -> Code scanning.
+name: Dependency scan
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "30 3 * * 1" # Monday 03:30 UTC: new CVEs appear after code lands
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  trivy:
+    uses: EliteaAI/actions/.github/workflows/trivy-fs.yml@main

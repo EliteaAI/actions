@@ -1,0 +1,83 @@
+name: Trivy dependency scan
+
+# Reusable workflow: scans the caller repo's dependency manifests/lockfiles for known CVEs.
+# Results go to the caller's Security -> Code scanning. Report only: findings never fail the job;
+# a scan error (e.g. vulnerability DB download) does.
+# Callers must grant `contents: read` and `security-events: write` (a called workflow cannot get more than its caller).
+
+on:
+  workflow_call:
+    inputs:
+      scan_ref:
+        description: "Path to scan, relative to the repo root"
+        required: false
+        type: string
+        default: "."
+      category:
+        description: "Code scanning category"
+        required: false
+        type: string
+        default: "trivy-deps"
+      skip_dirs:
+        description: "Comma-separated directories to skip"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+  security-events: write
+
+env:
+  TRIVY_VERSION: v0.76.2
+
+jobs:
+  trivy-fs:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Trivy
+        uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+
+      - name: Scan dependencies
+        env:
+          SCAN_REF: ${{ inputs.scan_ref }}
+          SKIP_DIRS: ${{ inputs.skip_dirs }}
+        run: |
+          args=()
+          [ -n "$SKIP_DIRS" ] && args+=(--skip-dirs "$SKIP_DIRS")
+          trivy fs "$SCAN_REF" \
+            --scanners vuln \
+            --severity HIGH,CRITICAL \
+            --ignore-unfixed \
+            --exit-code 0 \
+            --format json \
+            --output trivy.json \
+            "${args[@]}"
+
+      - name: Convert results
+        run: |
+          trivy convert --format sarif --output trivy.sarif trivy.json
+          trivy convert --format table --output trivy.txt trivy.json
+
+      - name: Write job summary
+        run: |
+          {
+            echo "## Trivy dependency scan: \`${GITHUB_REPOSITORY}\`"
+            echo "Severity: HIGH, CRITICAL (fixable only). Full results: Security -> Code scanning."
+            echo '```'
+            head -c 900000 trivy.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload results to GitHub Security tab
+        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        with:
+          sarif_file: trivy.sarif
+          category: ${{ inputs.category }}
