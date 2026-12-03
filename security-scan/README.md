@@ -1,10 +1,12 @@
 # AI code scan
 
-A reusable AI review of an Elitea repo for **logical** vulnerabilities that CodeQL and Dependabot don't find: broken permissions and roles, cross-project access, prompt injection, sandbox escapes and unsafe use of author input. Each repo calls the template, and findings go to **that repo's Security → Code scanning**, as two tools: `elitea-ai-scan / permissions` and `elitea-ai-scan / security`. Rollout: `configurations` first (EliteaAI/configurations#123), then `elitea_core`, `elitea-sdk` and `EliteaUI`. Issue: EliteaAI/elitea_issues#7746.
+A reusable AI review of an Elitea repo for **logical** vulnerabilities that CodeQL and Dependabot don't find: prompt injection, template injection, SSRF, sandbox escapes, secret leaks and other unsafe use of author input. Each repo calls the template, and findings go to **that repo's Security → Code scanning**, as `elitea-ai-scan / security`.
+
+**Permission checks are off for now.** That covers authz, role escalation, ownership and IDOR. Their section in `CLAUDE.md` is commented out, and `scan.sh` drops any such finding. To turn them back on, uncomment the section, examples and severity line in `CLAUDE.md` and set `SCAN_PERMISSIONS=1`. They are then reported as a second tool, `elitea-ai-scan / permissions`. Rollout: `configurations` first (EliteaAI/configurations#123), then `elitea_core`, `elitea-sdk` and `EliteaUI`. Issue: EliteaAI/elitea_issues#7746.
 
 | File | What it is |
 |---|---|
-| `CLAUDE.md` | Everything the model knows: the task, the role model, the checks, examples, "not a finding" rules, severity, and the verify pass |
+| `CLAUDE.md` | Everything the model knows: the task, the checks, examples, "not a finding" rules, severity, and the verify pass. Commented-out parts (`<!-- -->`) are hidden from the model |
 | `scan.sh` | Runs one scan. CI and local runs use the same script |
 | `findings.schema.json` | Structured output |
 | `to-sarif.jq` | `findings.json` → SARIF for Code scanning |
@@ -53,7 +55,7 @@ The template's inputs are `mode`, `arg`, `batch_id`, `model`, `min_severity` and
 
 ## Reading the alerts
 
-In the scanned repo, go to Security → Code scanning, then filter **Tool** by `elitea-ai-scan / permissions` (authz, privilege escalation, IDOR) or `elitea-ai-scan / security` (injection, SSRF, secrets, SSTI and the rest).
+In the scanned repo, go to Security → Code scanning and filter **Tool** by `elitea-ai-scan / security`: prompt injection, injection, SSRF, secrets, SSTI and the rest. With permission checks on, `elitea-ai-scan / permissions` also appears, for authz, privilege escalation and IDOR.
 
 - **Severity:** critical, high, medium or low, from the model. It sorts and filters like CodeQL's.
 - **The alert text:** the title, the PR (`prs` mode), why it's an issue, how it's reachable, what was verified, and the fix. The analysis is tied to the scanned commit, so the location points at the right lines.

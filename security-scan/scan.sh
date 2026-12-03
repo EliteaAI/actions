@@ -115,6 +115,8 @@ run_batch() {
   case "$model" in sonnet) model=claude-sonnet-5-5 ;; opus) model=claude-opus-5-5 ;; haiku) model=claude-haiku-5-5 ;; esac
   # The API's JSON schema doesn't take numeric bounds; confidence >= 7 is enforced below instead.
   jq 'walk(if type == "object" then del(.minimum, .maximum) else . end)' "$here/findings.schema.json" > "$out/schema.api.json"
+  # Claude Code strips block-level HTML comments from CLAUDE.md; do the same for the batch system prompt.
+  perl -0pe 's/<!--.*?-->\n?//gs' "$here/CLAUDE.md" > "$out/system.md"
   : > "$out/requests.jsonl"
   local n=0
   for list in "$out"/batch-*.txt; do
@@ -124,7 +126,7 @@ run_batch() {
       while read -r f; do
         echo "<file path=\"$f\">"; awk '{ printf "%5d  %s\n", NR, $0 }' "$target/$f"; echo "</file>"
       done < "$list"; } > "$out/$b.prompt"
-    jq -nc --arg id "$b" --arg model "$model" --rawfile sys "$here/CLAUDE.md" --rawfile user "$out/$b.prompt" \
+    jq -nc --arg id "$b" --arg model "$model" --rawfile sys "$out/system.md" --rawfile user "$out/$b.prompt" \
       --slurpfile schema "$out/schema.api.json" \
       '{custom_id: $id, params: {model: $model, max_tokens: 32000,
          system: [{type: "text", text: $sys, cache_control: {type: "ephemeral"}}],
@@ -189,12 +191,17 @@ else
 fi
 [ -n "$(find "$out" -name 'result-*.json' -print -quit)" ] || { echo "scan of $repo produced no results" >&2; exit 1; }
 
-jq -s '{findings: (map(.structured_output.findings // []) | add),
-        prs_reviewed: (map(.structured_output.prs_reviewed // []) | add | unique),
-        files_reviewed: (map(.structured_output.files_reviewed // []) | add | unique),
-        dropped_count: (map(.structured_output.dropped_count // 0) | add),
-        cost_usd: (map(.total_cost_usd // 0) | add)}
-       + {repo: $r, commit: $c, mode: $m}' --arg r "$repo" --arg c "$head" --arg m "$mode" \
+# Permission checks are off by default (CLAUDE.md section commented out); SCAN_PERMISSIONS=1 keeps them.
+jq -s --arg perms "${SCAN_PERMISSIONS:-0}" '
+  (map(.structured_output.findings // []) | add) as $all
+  | (if $perms == "1" then $all
+     else [$all[] | select([.category] | inside(["authz", "privilege-escalation", "idor"]) | not)] end) as $kept
+  | {findings: $kept,
+     prs_reviewed: (map(.structured_output.prs_reviewed // []) | add | unique),
+     files_reviewed: (map(.structured_output.files_reviewed // []) | add | unique),
+     dropped_count: ((map(.structured_output.dropped_count // 0) | add) + ($all | length) - ($kept | length)),
+     cost_usd: (map(.total_cost_usd // 0) | add)}
+  + {repo: $r, commit: $c, mode: $m}' --arg r "$repo" --arg c "$head" --arg m "$mode" \
   "$out"/result-*.json > "$out/findings.json"
 listed=$( [ "$mode" = full ] && cat "$out"/batch-*.txt | wc -l | tr -d ' ' || echo 0)
 
