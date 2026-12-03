@@ -1,0 +1,116 @@
+name: AI code scan
+
+# Reusable workflow (EL-7746): an AI review of the calling repo for logical vulnerabilities. See
+# security-scan/README.md. It runs security-scan/scan.sh from this repo, the same script you run locally, with
+# `claude -p` (optionally the Message Batches API for full mode). Findings at min_severity and above go to the
+# CALLER's Security -> Code scanning as two tools: "elitea-ai-scan / permissions" and "elitea-ai-scan / security".
+# Code scanning alerts are listed only for users with write access. Logs and the job summary show counts only.
+#
+# Caller (in the scanned repo), see security-scan/caller-example.yml:
+#   jobs:
+#     scan:
+#       uses: EliteaAI/actions/.github/workflows/ai-code-scan.yml@main
+#       secrets: inherit
+# The caller must grant contents: read, pull-requests: read, security-events: write.
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        description: "prs = PRs merged in the window; full = whole code under a path"
+        type: string
+        default: prs
+      arg:
+        description: "prs: window in days (default 7). full: path in the repo (default .)"
+        type: string
+        default: ""
+      full_via:
+        description: "full mode: agent = claude -p (default, works with the gateway); batch = Message Batches API (needs ANTHROPIC_API_KEY)"
+        type: string
+        default: agent
+      batch_id:
+        description: "full_via=batch: collect an earlier Message Batch instead of submitting"
+        type: string
+        default: ""
+      model:
+        description: "Claude model or alias (default: caller's vars.CLAUDE_MODEL, else sonnet)"
+        type: string
+        default: ""
+      min_severity:
+        description: "Lowest severity uploaded to code scanning (default: caller's vars.SARIF_MIN_SEVERITY, else high)"
+        type: string
+        default: ""
+      actions_ref:
+        description: "Ref of EliteaAI/actions to take security-scan/ from (keep it equal to the @ref you call)"
+        type: string
+        default: main
+    secrets:
+      # Set one way of auth. The gateway is the default for the Elitea repos.
+      ANTHROPIC_BASE_URL:
+        description: "LLM gateway URL for Claude Code (kept as a secret: no internal hostnames in public workflows)"
+        required: false
+      ANTHROPIC_AUTH_TOKEN:
+        description: "Gateway token, sent as Authorization: Bearer"
+        required: false
+      CLAUDE_CODE_OAUTH_TOKEN:
+        description: "Alternative: Claude subscription token from `claude setup-token`"
+        required: false
+      ANTHROPIC_API_KEY:
+        description: "Alternative: Anthropic API key (sk-ant-api...). Required for full_via=batch"
+        required: false
+
+permissions:
+  contents: read
+  pull-requests: read
+  security-events: write
+
+env:
+  CLAUDE_CODE_VERSION: "2.1.326"
+
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    # prs: claude -p, minutes. full: a Message Batch, usually under an hour, at most 24 h; scan.sh stops
+    # waiting after BATCH_TIMEOUT_MIN and prints a BATCH_ID to collect it with a later run.
+    timeout-minutes: ${{ inputs.mode == 'full' && 355 || 90 }}
+    env:
+      FULL_VIA: ${{ inputs.mode == 'full' && inputs.full_via || 'agent' }}
+    concurrency:
+      group: ai-code-scan-${{ github.repository }}
+      cancel-in-progress: false
+    steps:
+      - name: Check out the scanner
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: EliteaAI/actions
+          ref: ${{ inputs.actions_ref }}
+          persist-credentials: false
+          sparse-checkout: security-scan
+          path: scanner
+
+      - name: Install Claude Code
+        if: env.FULL_VIA != 'batch'   # the Batches API path uses curl only
+        run: |
+          curl -fsSL https://claude.ai/install.sh | bash -s "$CLAUDE_CODE_VERSION"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Scan
+        env:
+          ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
+          ANTHROPIC_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          CLAUDE_MODEL: ${{ inputs.model || vars.CLAUDE_MODEL || 'sonnet' }}
+          SARIF_MIN_SEVERITY: ${{ inputs.min_severity || vars.SARIF_MIN_SEVERITY || 'high' }}
+          SCAN_OUT: ${{ runner.temp }}/out
+          REPO: ${{ github.repository }}
+          MODE: ${{ inputs.mode }}
+          ARG: ${{ inputs.arg }}
+          BATCH_ID: ${{ inputs.batch_id }}
+          BATCH_TIMEOUT_MIN: "340"
+          # Upload to the caller's own code scanning; paths are repo-relative, so GitHub shows the code.
+          SARIF_UPLOAD_REPO: ${{ github.repository }}
+          SARIF_PATH_PREFIX: ""
+          SARIF_REF: refs/heads/${{ github.event.repository.default_branch }}
+        run: scanner/security-scan/scan.sh "$REPO" "$MODE" "$ARG" >> "$GITHUB_STEP_SUMMARY"

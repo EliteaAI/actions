@@ -1,0 +1,5 @@
+.targets/
+.out/
+# old local output from the earlier design (EL-7746); safe to delete
+.local-scan/
+.deepeval/

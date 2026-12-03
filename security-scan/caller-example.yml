@@ -1,0 +1,41 @@
+# Copy to .github/workflows/ai-code-scan.yml in a repo to scan (EL-7746). See README.md → "Add a repo".
+name: AI code scan
+
+on:
+  schedule:
+    - cron: "0 3 * * 1" # Monday 03:00 UTC: PRs merged in the last 7 days
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "prs = PRs merged in the window; full = whole code under a path"
+        type: choice
+        options: [prs, full]
+        default: prs
+      arg:
+        description: "prs: window in days (default 7). full: path in the repo (default .)"
+        required: false
+        default: ""
+      full_via:
+        description: "full mode: agent = claude -p (default); batch = Message Batches API (needs ANTHROPIC_API_KEY)"
+        type: choice
+        options: [agent, batch]
+        default: agent
+      batch_id:
+        description: "full_via=batch: collect an earlier Message Batch instead of submitting"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+  pull-requests: read
+  security-events: write
+
+jobs:
+  scan:
+    uses: EliteaAI/actions/.github/workflows/ai-code-scan.yml@main
+    with:
+      mode: ${{ inputs.mode || 'prs' }}
+      arg: ${{ inputs.arg }}
+      full_via: ${{ inputs.full_via || 'agent' }}
+      batch_id: ${{ inputs.batch_id }}
+    secrets: inherit

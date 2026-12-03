@@ -1,0 +1,120 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "findings",
+    "prs_reviewed",
+    "files_reviewed",
+    "dropped_count"
+  ],
+  "properties": {
+    "prs_reviewed": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      }
+    },
+    "files_reviewed": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "full mode: files of the batch you read"
+    },
+    "dropped_count": {
+      "type": "integer",
+      "description": "candidates dropped in the verify pass"
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "title",
+          "category",
+          "severity",
+          "confidence",
+          "reachable_from_user_input",
+          "reachability_note",
+          "file",
+          "line",
+          "sink_symbol",
+          "evidence",
+          "recommendation",
+          "verification",
+          "pr"
+        ],
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "authz",
+              "privilege-escalation",
+              "idor",
+              "prompt-injection",
+              "injection",
+              "ssti",
+              "sandbox-escape",
+              "ssrf",
+              "secrets",
+              "deserialization",
+              "path-traversal",
+              "xss",
+              "other"
+            ]
+          },
+          "severity": {
+            "type": "string",
+            "enum": [
+              "critical",
+              "high",
+              "medium",
+              "low"
+            ]
+          },
+          "confidence": {
+            "type": "integer",
+            "minimum": 7,
+            "maximum": 10
+          },
+          "reachable_from_user_input": {
+            "type": "boolean"
+          },
+          "reachability_note": {
+            "type": "string"
+          },
+          "file": {
+            "type": "string"
+          },
+          "line": {
+            "type": "integer"
+          },
+          "sink_symbol": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "string"
+          },
+          "recommendation": {
+            "type": "string"
+          },
+          "verification": {
+            "type": "string",
+            "description": "protection looked for and path confirmed in the verify pass"
+          },
+          "pr": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "merged PR that introduced or exposed the issue; null in full mode"
+          }
+        }
+      }
+    }
+  }
+}
