@@ -97,8 +97,14 @@ run_claude() { # $1 = task, $2 = result file
     --max-budget-usd "${MAX_BUDGET_USD:-5}" \
     --json-schema "$(cat findings.schema.json)" \
     --output-format json < /dev/null > "$2")
-  jq -e '.is_error == false and .structured_output != null' "$2" > /dev/null \
-    || { echo "$(basename "$2"): $(jq -r '.subtype // "error"' "$2" 2>/dev/null || echo error)" >&2; return 1; }
+  # On an API error (e.g. a model the LLM key may not use) claude reports subtype "success" with is_error true:
+  # show the API message, not the subtype. It names the model and the key's allowed models, no secrets.
+  jq -e '.is_error == false and .structured_output != null' "$2" > /dev/null || {
+    echo "$(basename "$2"): $(jq -r 'if .is_error then (.result // .subtype // "error") | tostring | .[0:300]
+                                     elif .structured_output == null then "no structured output (\(.subtype // "error"))"
+                                     else .subtype end' "$2" 2>/dev/null || echo "unreadable result")" >&2
+    return 1
+  }
 }
 spent() { jq -s 'map(.total_cost_usd // 0) | add // 0' "$out"/result-*.json 2>/dev/null || echo 0; }
 
