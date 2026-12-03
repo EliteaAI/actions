@@ -44,7 +44,7 @@ A reusable AI review of an Elitea repo for **logical** vulnerabilities that Code
    - Replace `<full-commit-sha>` with a full commit SHA of `EliteaAI/actions` `main`.
    - The template checks the scanner code out at that same commit (`job.workflow_sha`), so pinning the call pins everything.
    - Update the SHA deliberately: Dependabot's `github-actions` updates propose it.
-2. Copy `trivy-caller-example.yml` to `.github/workflows/dependency-scan.yml`. It needs no secrets.
+2. Copy `trivy-caller-example.yml` to `.github/workflows/dependency-scan.yml`. It runs once a week (Monday 03:30 UTC) and on manual runs, not on every push. It needs no secrets.
 3. Add two secrets to the repo (Settings → Secrets and variables → Actions), or once as **organization** secrets with access for the repo:
    - `ELITEA_API_KEY_STAGE`: the LiteLLM key for stage. Claude Code sends it as `Authorization: Bearer`.
    - `DEPLOYMENT_URL_STAGE`: the stage deployment URL, for example `https://<host>/`. The template points Claude Code at `<DEPLOYMENT_URL_STAGE>/llm`, and Claude Code adds `/v1/messages`.
@@ -61,6 +61,11 @@ A reusable AI review of an Elitea repo for **logical** vulnerabilities that Code
 6. First run: the repo's Actions → **AI code scan** → Run workflow, with `mode` = `prs` and `arg` = `7`.
 
 The schedule runs only from the default branch. GitHub disables schedules in public repos after 60 days without activity: re-enable them under Actions → AI code scan.
+
+**Caching:**
+- AI scan: the npm cache for Claude Code, keyed on the pinned `CLAUDE_CODE_VERSION`.
+- Trivy: the binary (`setup-trivy` `cache: true`, pinned version) and the vulnerability DB (`actions/cache`, one key per day; Trivy refreshes a DB older than a day itself).
+- The scanned repo is checked out fresh each run. The scans install no project dependencies: they read code and manifests only.
 
 **Security notes:**
 - The template runs with `contents: read`, `pull-requests: read` and `security-events: write`.
