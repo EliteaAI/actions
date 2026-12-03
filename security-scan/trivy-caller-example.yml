@@ -1,12 +1,10 @@
 # Copy to .github/workflows/dependency-scan.yml in a repo (EL-7746).
-# Known CVEs in the repo's dependencies (Trivy, HIGH/CRITICAL, fixable only), to its Security -> Code scanning.
+# Known CVEs in the repo's dependencies (Trivy, HIGH/CRITICAL, fixable only), weekly, to its Security -> Code scanning.
 name: Dependency scan
 
 on:
-  push:
-    branches: [main]
   schedule:
-    - cron: "30 3 * * 1" # Monday 03:30 UTC: new CVEs appear after code lands
+    - cron: "30 3 * * 1" # once a week, Monday 03:30 UTC (not on every push)
   workflow_dispatch:
 
 permissions:

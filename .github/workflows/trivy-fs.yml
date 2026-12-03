@@ -44,6 +44,20 @@ jobs:
         uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
         with:
           version: ${{ env.TRIVY_VERSION }}
+          cache: true   # caches the binary (pinned version)
+
+      # Vulnerability DB: one cache per day. A hit skips the DB download (and ghcr.io rate limits); the first run
+      # of the day downloads it and saves the cache. Caches are shared with the caller's default branch.
+      - name: Cache date
+        id: day
+        run: echo "date=$(date -u +%Y-%m-%d)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Trivy DB
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ github.workspace }}/.cache/trivy
+          key: trivy-db-${{ steps.day.outputs.date }}
+          restore-keys: trivy-db-
 
       - name: Scan dependencies
         env:
@@ -53,6 +67,8 @@ jobs:
           args=()
           [ -n "$SKIP_DIRS" ] && args+=(--skip-dirs "$SKIP_DIRS")
           trivy fs "$SCAN_REF" \
+            --cache-dir "$GITHUB_WORKSPACE/.cache/trivy" \
+            --skip-dirs .cache \
             --scanners vuln \
             --severity HIGH,CRITICAL \
             --ignore-unfixed \

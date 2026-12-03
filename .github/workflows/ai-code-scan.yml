@@ -86,10 +86,16 @@ jobs:
           sparse-checkout: security-scan
           path: scanner
 
-      # The native installer is a shell script from claude.ai (version pinned, script not checksummed); the
-      # npm package below has registry integrity checks.
+      # The npm cache is keyed on the pinned version, so a hit skips the download (the native installer is a
+      # shell script from claude.ai, not checksummed; npm has registry integrity checks).
+      - name: Cache Claude Code
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.npm
+          key: claude-code-npm-${{ runner.os }}-${{ env.CLAUDE_CODE_VERSION }}
+
       - name: Install Claude Code
-        run: npm install -g --no-fund --no-audit "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
+        run: npm install -g --prefer-offline --no-fund --no-audit "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}"
 
       - name: Scan
         env:
