@@ -46,13 +46,16 @@ A reusable AI review of an Elitea repo for **logical** vulnerabilities that Code
    - Update the SHA deliberately: Dependabot's `github-actions` updates propose it.
 2. Copy `trivy-caller-example.yml` to `.github/workflows/dependency-scan.yml`. It needs no secrets.
 3. Add two secrets to the repo (Settings → Secrets and variables → Actions), or once as **organization** secrets with access for the repo:
-   - `ELITEA_API_KEY_STAGE`: an Elitea API key for the stage deployment. Claude Code sends it as `Authorization: Bearer` to the Elitea LiteLLM proxy.
-   - `DEPLOYMENT_URL_STAGE`: the stage deployment URL, without a trailing path. The template points Claude Code at `<DEPLOYMENT_URL_STAGE>/llm`, and Claude Code adds `/v1/messages`. Keep it a secret, because the workflows are public.
+   - `ELITEA_API_KEY_STAGE`: the LiteLLM key for stage. Claude Code sends it as `Authorization: Bearer`.
+   - `DEPLOYMENT_URL_STAGE`: the stage deployment URL, for example `https://<host>/`. The template points Claude Code at `<DEPLOYMENT_URL_STAGE>/llm`, and Claude Code adds `/v1/messages`.
+     - `/llm` is a public route on the platform, so a LiteLLM key goes straight through to LiteLLM.
+     - An Elitea user token would also work: the platform then swaps it for the project's LiteLLM key.
+     - Keep the URL a secret, because the workflows are public.
    - Both are required: the run fails right away without them.
    - The caller passes only these two secrets, not `secrets: inherit`.
    - The run's own `GITHUB_TOKEN` reads the PRs and uploads the SARIF. It is not passed to the model.
 4. Optional variables:
-   - `CLAUDE_MODEL`: default `claude-sonnet-5-5`. It must be a model name the Elitea proxy serves for that key's project.
+   - `CLAUDE_MODEL`: default `claude-sonnet-5-5`. With a raw LiteLLM key the name goes to LiteLLM unchanged, so it must be a model name that key may use. Project models are named `<project_id>_<model>` on the platform's LiteLLM, for example `1_claude-sonnet-5-5`. The key's allowed list shows them.
    - `SARIF_MIN_SEVERITY`: default `high`.
 5. Code scanning must be on in the repo. It is when CodeQL default setup is enabled.
 6. First run: the repo's Actions → **AI code scan** → Run workflow, with `mode` = `prs` and `arg` = `7`.

@@ -20,7 +20,7 @@ on:
         type: string
         default: ""
       model:
-        description: "Model name as the Elitea proxy knows it (default: caller's vars.CLAUDE_MODEL, else claude-sonnet-5-5)"
+        description: "Model name as the stage LiteLLM knows it, e.g. <project_id>_<model> (default: caller's vars.CLAUDE_MODEL, else claude-sonnet-5-5)"
         type: string
         default: ""
       min_severity:
@@ -32,12 +32,13 @@ on:
         type: string
         default: "25"
     secrets:
-      # Claude Code talks to the Elitea LiteLLM proxy (<deployment>/llm/v1/messages) with an Elitea API key.
+      # Claude Code talks to LiteLLM behind the stage deployment (<DEPLOYMENT_URL_STAGE>/llm/v1/messages).
+      # /llm is a public route on the platform, so a LiteLLM key passes through to LiteLLM as is.
       ELITEA_API_KEY_STAGE:
-        description: "Elitea API key for the stage deployment (sent as Authorization: Bearer)"
+        description: "LiteLLM key for stage (sent as Authorization: Bearer)"
         required: true
       DEPLOYMENT_URL_STAGE:
-        description: "Stage deployment URL, e.g. https://<host> (a secret: no internal hostnames in public workflows)"
+        description: "Stage deployment URL, e.g. https://<host>/ (a secret: no internal hostnames in public workflows)"
         required: true
 
 permissions:
@@ -110,7 +111,7 @@ jobs:
           if [ -z "$ELITEA_API_KEY_STAGE" ] || [ -z "$DEPLOYMENT_URL_STAGE" ]; then
             echo "::error::ELITEA_API_KEY_STAGE and DEPLOYMENT_URL_STAGE must be passed by the caller"; exit 1
           fi
-          # Claude Code -> Elitea LiteLLM proxy: it appends /v1/messages to the base URL.
+          # Claude Code -> <deployment>/llm (LiteLLM): it appends /v1/messages. The trailing / of the URL is dropped.
           export ANTHROPIC_BASE_URL="${DEPLOYMENT_URL_STAGE%/}/llm"
           export ANTHROPIC_AUTH_TOKEN="$ELITEA_API_KEY_STAGE"
           unset ELITEA_API_KEY_STAGE DEPLOYMENT_URL_STAGE
