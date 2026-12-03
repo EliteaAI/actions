@@ -1,4 +1,5 @@
 # Copy to .github/workflows/ai-code-scan.yml in a repo to scan (EL-7746). See README.md → "Add a repo".
+# Pin `uses:` to a full commit SHA of EliteaAI/actions (the scanner code is taken from the same commit).
 name: AI code scan
 
 on:
@@ -15,15 +16,6 @@ on:
         description: "prs: window in days (default 7). full: path in the repo (default .)"
         required: false
         default: ""
-      full_via:
-        description: "full mode: agent = claude -p (default); batch = Message Batches API (needs ANTHROPIC_API_KEY)"
-        type: choice
-        options: [agent, batch]
-        default: agent
-      batch_id:
-        description: "full_via=batch: collect an earlier Message Batch instead of submitting"
-        required: false
-        default: ""
 
 permissions:
   contents: read
@@ -32,10 +24,11 @@ permissions:
 
 jobs:
   scan:
-    uses: EliteaAI/actions/.github/workflows/ai-code-scan.yml@main
+    uses: EliteaAI/actions/.github/workflows/ai-code-scan.yml@<full-commit-sha> # main
     with:
       mode: ${{ inputs.mode || 'prs' }}
       arg: ${{ inputs.arg }}
-      full_via: ${{ inputs.full_via || 'agent' }}
-      batch_id: ${{ inputs.batch_id }}
-    secrets: inherit
+    # Only the secrets the scan needs (not `inherit`).
+    secrets:
+      ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
+      ANTHROPIC_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}

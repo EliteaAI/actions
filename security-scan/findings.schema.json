@@ -19,7 +19,7 @@
       "items": {
         "type": "string"
       },
-      "description": "full mode: files of the batch you read"
+      "description": "full mode: files of the list you read"
     },
     "dropped_count": {
       "type": "integer",
