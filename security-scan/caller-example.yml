@@ -28,7 +28,7 @@ jobs:
     with:
       mode: ${{ inputs.mode || 'prs' }}
       arg: ${{ inputs.arg }}
-    # Only the secrets the scan needs (not `inherit`).
+    # Only the secrets the scan needs (not `inherit`): the Elitea stage key and URL.
     secrets:
-      ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
-      ANTHROPIC_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
+      ELITEA_API_KEY_STAGE: ${{ secrets.ELITEA_API_KEY_STAGE }}
+      DEPLOYMENT_URL_STAGE: ${{ secrets.DEPLOYMENT_URL_STAGE }}

@@ -45,13 +45,15 @@ A reusable AI review of an Elitea repo for **logical** vulnerabilities that Code
    - The template checks the scanner code out at that same commit (`job.workflow_sha`), so pinning the call pins everything.
    - Update the SHA deliberately: Dependabot's `github-actions` updates propose it.
 2. Copy `trivy-caller-example.yml` to `.github/workflows/dependency-scan.yml`. It needs no secrets.
-3. Add the auth secrets, ideally once as **organization** secrets (Settings → Secrets and variables → Actions) with access for the repo:
-   - `ANTHROPIC_BASE_URL`: the gateway URL. Keep it a secret, because the workflows are public.
-   - `ANTHROPIC_AUTH_TOKEN`: the gateway token.
+3. Add two secrets to the repo (Settings → Secrets and variables → Actions), or once as **organization** secrets with access for the repo:
+   - `ELITEA_API_KEY_STAGE`: an Elitea API key for the stage deployment. Claude Code sends it as `Authorization: Bearer` to the Elitea LiteLLM proxy.
+   - `DEPLOYMENT_URL_STAGE`: the stage deployment URL, without a trailing path. The template points Claude Code at `<DEPLOYMENT_URL_STAGE>/llm`, and Claude Code adds `/v1/messages`. Keep it a secret, because the workflows are public.
+   - Both are required: the run fails right away without them.
    - The caller passes only these two secrets, not `secrets: inherit`.
-   - To use `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY` instead, map that secret in the caller.
    - The run's own `GITHUB_TOKEN` reads the PRs and uploads the SARIF. It is not passed to the model.
-4. Optional variables: `CLAUDE_MODEL` (default `sonnet`, an alias the gateway maps) and `SARIF_MIN_SEVERITY` (default `high`).
+4. Optional variables:
+   - `CLAUDE_MODEL`: default `claude-sonnet-5-5`. It must be a model name the Elitea proxy serves for that key's project.
+   - `SARIF_MIN_SEVERITY`: default `high`.
 5. Code scanning must be on in the repo. It is when CodeQL default setup is enabled.
 6. First run: the repo's Actions → **AI code scan** → Run workflow, with `mode` = `prs` and `arg` = `7`.
 
@@ -60,7 +62,7 @@ The schedule runs only from the default branch. GitHub disables schedules in pub
 **Security notes:**
 - The template runs with `contents: read`, `pull-requests: read` and `security-events: write`.
 - The model gets Read, Grep and Glob only: no shell, no network tools, and no GitHub token.
-- The model still holds the LLM credential while it reads PR text that an attacker could have written. The read-only tools are what limit the damage.
+- The model still holds the LLM credential (the Elitea stage key) while it reads PR text that an attacker could have written. The read-only tools are what limit the damage. Use a key for a project with a spend limit.
 - Only one scan per repo and mode runs at a time. Queued runs wait instead of being dropped.
 
 ## Reading the alerts
@@ -80,7 +82,11 @@ In the scanned repo, go to Security → Code scanning and filter **Tool** by `el
 
 ## Run locally
 
-Uses whatever Claude Code uses on your machine: the gateway env, your login, `CLAUDE_CODE_OAUTH_TOKEN` or `ANTHROPIC_API_KEY`. `gh` must be logged in.
+Uses whatever Claude Code uses on your machine. To match CI, point it at the stage proxy, then run as below. `gh` must be logged in.
+
+```bash
+export ANTHROPIC_BASE_URL="$DEPLOYMENT_URL_STAGE/llm" ANTHROPIC_AUTH_TOKEN="$ELITEA_API_KEY_STAGE" CLAUDE_MODEL=claude-sonnet-5-5
+```
 
 ```bash
 security-scan/scan.sh EliteaAI/elitea_core                        # prs, last 7 days

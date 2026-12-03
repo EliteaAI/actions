@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # AI security scan of one repo with `claude -p`. Same script in CI (ai-code-scan.yml) and locally.
 #
-# Auth: whatever Claude Code uses - a gateway (ANTHROPIC_BASE_URL + ANTHROPIC_AUTH_TOKEN), CLAUDE_CODE_OAUTH_TOKEN
-# (`claude setup-token`) or ANTHROPIC_API_KEY. gh must be logged in (or GH_TOKEN set).
+# Auth: whatever Claude Code uses. CI sets ANTHROPIC_BASE_URL=<DEPLOYMENT_URL_STAGE>/llm + ANTHROPIC_AUTH_TOKEN=<ELITEA_API_KEY_STAGE>
+# (the Elitea LiteLLM proxy); locally also CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY. gh must be logged in (or GH_TOKEN).
 #   security-scan/scan.sh EliteaAI/elitea_core                    # prs: PRs merged in the last 7 days
 #   security-scan/scan.sh EliteaAI/elitea_core prs 14             # last 14 days
 #   security-scan/scan.sh EliteaAI/elitea_core full api/v2        # full: whole code under a path

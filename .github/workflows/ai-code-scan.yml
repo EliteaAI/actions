@@ -20,7 +20,7 @@ on:
         type: string
         default: ""
       model:
-        description: "Claude model or alias (default: caller's vars.CLAUDE_MODEL, else sonnet)"
+        description: "Model name as the Elitea proxy knows it (default: caller's vars.CLAUDE_MODEL, else claude-sonnet-5-5)"
         type: string
         default: ""
       min_severity:
@@ -32,19 +32,13 @@ on:
         type: string
         default: "25"
     secrets:
-      # Set one way of auth. The gateway is the default for the Elitea repos.
-      ANTHROPIC_BASE_URL:
-        description: "LLM gateway URL (a secret: no internal hostnames in public workflows)"
-        required: false
-      ANTHROPIC_AUTH_TOKEN:
-        description: "Gateway token"
-        required: false
-      CLAUDE_CODE_OAUTH_TOKEN:
-        description: "Alternative: Claude subscription token from `claude setup-token`"
-        required: false
-      ANTHROPIC_API_KEY:
-        description: "Alternative: Anthropic API key"
-        required: false
+      # Claude Code talks to the Elitea LiteLLM proxy (<deployment>/llm/v1/messages) with an Elitea API key.
+      ELITEA_API_KEY_STAGE:
+        description: "Elitea API key for the stage deployment (sent as Authorization: Bearer)"
+        required: true
+      DEPLOYMENT_URL_STAGE:
+        description: "Stage deployment URL, e.g. https://<host> (a secret: no internal hostnames in public workflows)"
+        required: true
 
 permissions:
   contents: read
@@ -98,12 +92,10 @@ jobs:
 
       - name: Scan
         env:
-          ANTHROPIC_BASE_URL: ${{ secrets.ANTHROPIC_BASE_URL }}
-          ANTHROPIC_AUTH_TOKEN: ${{ secrets.ANTHROPIC_AUTH_TOKEN }}
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          ELITEA_API_KEY_STAGE: ${{ secrets.ELITEA_API_KEY_STAGE }}
+          DEPLOYMENT_URL_STAGE: ${{ secrets.DEPLOYMENT_URL_STAGE }}
           GH_TOKEN: ${{ github.token }}   # gh pr list/diff and the SARIF upload; not passed to claude
-          CLAUDE_MODEL: ${{ inputs.model || vars.CLAUDE_MODEL || 'sonnet' }}
+          CLAUDE_MODEL: ${{ inputs.model || vars.CLAUDE_MODEL || 'claude-sonnet-5-5' }}
           SARIF_MIN_SEVERITY: ${{ inputs.min_severity || vars.SARIF_MIN_SEVERITY || 'high' }}
           MAX_RUN_USD: ${{ inputs.max_run_usd }}
           TARGET_DIR: target
@@ -114,4 +106,12 @@ jobs:
           SARIF_UPLOAD_REPO: ${{ github.repository }}
           SARIF_PATH_PREFIX: ""
           SARIF_REF: refs/heads/${{ github.event.repository.default_branch }}
-        run: scanner/security-scan/scan.sh "$REPO" "$MODE" "$ARG" >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          if [ -z "$ELITEA_API_KEY_STAGE" ] || [ -z "$DEPLOYMENT_URL_STAGE" ]; then
+            echo "::error::ELITEA_API_KEY_STAGE and DEPLOYMENT_URL_STAGE must be passed by the caller"; exit 1
+          fi
+          # Claude Code -> Elitea LiteLLM proxy: it appends /v1/messages to the base URL.
+          export ANTHROPIC_BASE_URL="${DEPLOYMENT_URL_STAGE%/}/llm"
+          export ANTHROPIC_AUTH_TOKEN="$ELITEA_API_KEY_STAGE"
+          unset ELITEA_API_KEY_STAGE DEPLOYMENT_URL_STAGE
+          scanner/security-scan/scan.sh "$REPO" "$MODE" "$ARG" >> "$GITHUB_STEP_SUMMARY"
