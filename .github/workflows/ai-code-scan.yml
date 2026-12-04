@@ -6,7 +6,7 @@ name: AI code scan
 # users with write access; logs and the job summary show counts only.
 #
 # The scanner code (security-scan/) is checked out at the exact commit of this workflow file (job.workflow_sha),
-# so a caller that pins this workflow to a SHA also pins the scanner. Pin callers to a SHA, not @main.
+# so the scanner always matches the template version the caller uses (`@main` = latest; a SHA freezes both).
 
 on:
   workflow_call:

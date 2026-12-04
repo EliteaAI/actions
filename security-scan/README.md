@@ -41,9 +41,10 @@ A reusable AI review of an Elitea repo for **logical** vulnerabilities that Code
 ## Add a repo
 
 1. Copy `caller-example.yml` to `.github/workflows/ai-code-scan.yml`.
-   - Replace `<full-commit-sha>` with a full commit SHA of `EliteaAI/actions` `main`.
-   - The template checks the scanner code out at that same commit (`job.workflow_sha`), so pinning the call pins everything.
-   - Update the SHA deliberately: Dependabot's `github-actions` updates propose it.
+   - It calls the template with `@main`, so every repo always runs the latest template and scanner code. Nothing to update when they change.
+   - The template checks the scanner code out at the same commit as the template itself (`job.workflow_sha`), so the two always match.
+   - **Trade-off:** anyone who can push to `EliteaAI/actions` `main` changes what runs in every repo, with the stage key passed in. Keep branch protection and review on `main`.
+   - To freeze one repo on a tested version, replace `main` with a full commit SHA. Dependabot's `github-actions` updates then propose new SHAs.
 2. Copy `trivy-caller-example.yml` to `.github/workflows/dependency-scan.yml`. It runs once a week (Monday 03:30 UTC) and on manual runs, not on every push. It needs no secrets.
 3. Add two secrets to the repo (Settings → Secrets and variables → Actions), or once as **organization** secrets with access for the repo:
    - `ELITEA_API_KEY_STAGE`: the LiteLLM key for stage. Claude Code sends it as `Authorization: Bearer`.
