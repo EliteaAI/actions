@@ -109,7 +109,11 @@ run_claude() { # $1 = task, $2 = result file
 spent() { jq -s 'map(.total_cost_usd // 0) | add // 0' "$out"/result-*.json 2>/dev/null || echo 0; }
 
 failed=0
-if [ "$mode" = prs ]; then
+if [ "$mode" = prs ] && [ "$count" = 0 ]; then
+  # Nothing to review (no PRs, or all skipped): no model call. Same shape as a real result.
+  echo "nothing to review ($skipped PRs skipped); skipping the model call" >&2
+  echo '{"is_error":false,"subtype":"success","total_cost_usd":0,"structured_output":{"findings":[],"prs_reviewed":[],"files_reviewed":[],"dropped_count":0}}' > "$out/result-000.json"
+elif [ "$mode" = prs ]; then
   run_claude "$task" "$out/result-000.json" || failed=1
 else
   # Waves of FULL_PARALLEL calls (portable to bash 3.2); no new wave once MAX_RUN_USD is spent.
@@ -145,9 +149,11 @@ jq -s --arg perms "${SCAN_PERMISSIONS:-0}" '
 listed=$( [ "$mode" = full ] && cat "$out"/group-*.txt | wc -l | tr -d ' ' || echo 0)
 
 # Public-safe summary: counts only.
-jq -r --argjson listed "$listed" '"### \(.repo) (\(.mode), \(.commit[0:12]))\n"
+jq -r --argjson listed "$listed" --argjson skipped "${skipped:-0}" '"### \(.repo) (\(.mode), \(.commit[0:12]))\n"
   + (if .mode == "full" then "Files reviewed: \(.files_reviewed | length) of \($listed). "
-     else "PRs reviewed: \(.prs_reviewed | length). " end)
+     else "PRs reviewed: \(.prs_reviewed | length)"
+          + (if $skipped > 0 then " (\($skipped) skipped: diff too large or unavailable, NOT reviewed)" else "" end)
+          + (if (.prs_reviewed | length) == 0 and $skipped == 0 then " (no PRs merged in the window)" else "" end) + ". " end)
   + "Dropped in verify: \(.dropped_count). Cost: $\(.cost_usd * 100 | floor / 100).\n"
   + "Findings: \(.findings | length) — "
   + ([ "critical", "high", "medium", "low" ] as $s | [ $s[] as $x | "\($x) \([.findings[] | select(.severity == $x)] | length)" ] | join(", "))' \
