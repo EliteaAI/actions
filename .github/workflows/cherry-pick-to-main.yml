@@ -8,6 +8,11 @@ on:
         required: false
         type: string
         default: 'main'
+      branch_prefix:
+        description: "Only PRs whose head branch starts with this are cherry-picked. Empty means every merged PR into the release branch."
+        required: false
+        type: string
+        default: 'hotfix/'
       label:
         description: "Label added to the cherry-pick PR (created if missing)"
         required: false
@@ -29,10 +34,12 @@ permissions:
 jobs:
   cherry_pick:
     # Callers trigger on: pull_request closed, branches release/**
-    if: github.event.pull_request.merged == true && startsWith(github.head_ref, 'hotfix/')
+    # An empty branch_prefix matches every head branch
+    if: github.event.pull_request.merged == true && startsWith(github.head_ref, inputs.branch_prefix)
     runs-on: ubuntu-latest
     env:
       HOTFIX_BRANCH: ${{ github.head_ref }}
+      BRANCH_PREFIX: ${{ inputs.branch_prefix }}
       HOTFIX_PR: ${{ github.event.pull_request.number }}
       TARGET_BRANCH: ${{ inputs.target_branch }}
       PR_LABEL: ${{ inputs.label }}
@@ -62,7 +69,8 @@ jobs:
         id: parse
         run: |
           # hotfix/MEN-123/some-description → pick/MEN-123/some-description
-          echo "pick_branch=pick/${HOTFIX_BRANCH#hotfix/}" >> "$GITHUB_OUTPUT"
+          # (with an empty prefix: fix/EL-1/x → pick/fix/EL-1/x)
+          echo "pick_branch=pick/${HOTFIX_BRANCH#"$BRANCH_PREFIX"}" >> "$GITHUB_OUTPUT"
 
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -181,7 +189,7 @@ jobs:
           gh pr create \
             --base "$TARGET_BRANCH" \
             --head "$PICK_BRANCH" \
-            --title "pick: cherry-pick ${HOTFIX_BRANCH#hotfix/} to ${TARGET_BRANCH}" \
+            --title "pick: cherry-pick ${HOTFIX_BRANCH#"$BRANCH_PREFIX"} to ${TARGET_BRANCH}" \
             --body "$BODY" \
             --label "$PR_LABEL"
 
