@@ -1,0 +1,204 @@
+name: Cherry-pick hotfix to main
+
+on:
+  workflow_call: # This makes the workflow reusable
+    inputs:
+      target_branch:
+        description: "Branch the cherry-pick PR is opened against"
+        required: false
+        type: string
+        default: 'main'
+      label:
+        description: "Label added to the cherry-pick PR (created if missing)"
+        required: false
+        type: string
+        default: 'do not merge till confirmation'
+    secrets:
+      APP_ID:
+        description: "GitHub App id. Optional: without it GITHUB_TOKEN is used and the pick PR will not trigger other workflows."
+        required: false
+      APP_PRIVATE_KEY:
+        description: "GitHub App private key. Optional, see APP_ID."
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  cherry_pick:
+    # Callers trigger on: pull_request closed, branches release/**
+    if: github.event.pull_request.merged == true && startsWith(github.head_ref, 'hotfix/')
+    runs-on: ubuntu-latest
+    env:
+      HOTFIX_BRANCH: ${{ github.head_ref }}
+      HOTFIX_PR: ${{ github.event.pull_request.number }}
+      TARGET_BRANCH: ${{ inputs.target_branch }}
+      PR_LABEL: ${{ inputs.label }}
+      APP_ID: ${{ secrets.APP_ID }}
+      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+
+    steps:
+      - name: Generate GitHub App Token
+        id: app-token
+        if: ${{ env.APP_ID != '' && env.APP_PRIVATE_KEY != '' }}
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+      - name: Select token
+        id: token
+        env:
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          DEFAULT_TOKEN: ${{ github.token }}
+        run: |
+          TOKEN="${APP_TOKEN:-$DEFAULT_TOKEN}"
+          echo "::add-mask::$TOKEN"
+          echo "value=$TOKEN" >> "$GITHUB_OUTPUT"
+
+      - name: Parse branch name
+        id: parse
+        run: |
+          # hotfix/MEN-123/some-description → pick/MEN-123/some-description
+          echo "pick_branch=pick/${HOTFIX_BRANCH#hotfix/}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ steps.token.outputs.value }}
+          fetch-depth: 0
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+      - name: Create pick branch and cherry-pick
+        id: cherry_pick
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.value }}
+          PICK_BRANCH: ${{ steps.parse.outputs.pick_branch }}
+        run: |
+          git checkout "$TARGET_BRANCH"
+          git checkout -b "$PICK_BRANCH"
+
+          # Get the merge commit SHA from the merged PR
+          MERGE_COMMIT=$(gh pr view "$HOTFIX_PR" --json mergeCommit --jq '.mergeCommit.oid')
+
+          if [ -z "$MERGE_COMMIT" ]; then
+            echo "No merge commit found"
+            echo "has_commits=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "Cherry-picking merge commit: $MERGE_COMMIT"
+
+          # Determine merge method: if it's a squash/rebase merge, cherry-pick directly;
+          # if it's a true merge commit (2 parents), use -m 1 to pick the first-parent diff.
+          PARENT_COUNT=$(git cat-file -p "$MERGE_COMMIT" | grep -c '^parent ')
+
+          CONFLICT=false
+          if [ "$PARENT_COUNT" -gt 1 ]; then
+            if ! git cherry-pick -m 1 "$MERGE_COMMIT"; then
+              CONFLICT=true
+              git cherry-pick --abort
+            fi
+          else
+            if ! git cherry-pick "$MERGE_COMMIT"; then
+              CONFLICT=true
+              git cherry-pick --abort
+            fi
+          fi
+
+          if [ "$CONFLICT" = true ]; then
+            echo "has_conflicts=true" >> "$GITHUB_OUTPUT"
+            # Reset and create an empty branch so we can still open a PR for visibility
+            git checkout "$TARGET_BRANCH"
+            git branch -D "$PICK_BRANCH"
+            git checkout -b "$PICK_BRANCH"
+            echo "has_commits=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_conflicts=false" >> "$GITHUB_OUTPUT"
+            echo "has_commits=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Push pick branch
+        if: steps.cherry_pick.outputs.has_commits == 'true'
+        env:
+          PICK_BRANCH: ${{ steps.parse.outputs.pick_branch }}
+        run: |
+          git push -u origin "$PICK_BRANCH"
+
+      - name: Create pull request
+        if: steps.cherry_pick.outputs.has_commits == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PICK_BRANCH: ${{ steps.parse.outputs.pick_branch }}
+          HAS_CONFLICTS: ${{ steps.cherry_pick.outputs.has_conflicts }}
+        run: |
+          if [ "$HAS_CONFLICTS" = "true" ]; then
+            BODY="$(cat <<EOF
+          ## Cherry-pick from hotfix
+
+          ⚠️ **Cherry-pick had merge conflicts and needs manual resolution.**
+
+          - Source hotfix PR: #${HOTFIX_PR}
+          - Hotfix branch: \`${HOTFIX_BRANCH}\`
+
+          ### Steps to resolve
+          \`\`\`bash
+          git fetch origin
+          git checkout ${PICK_BRANCH}
+          # Cherry-pick the commits from the hotfix PR:
+          gh pr view ${HOTFIX_PR} --json commits --jq '.commits[].oid' | xargs -n1 git cherry-pick
+          # Resolve any conflicts, then:
+          git cherry-pick --continue
+          git push
+          \`\`\`
+
+          > **do not merge** until the fix is confirmed on the release branch.
+          EOF
+          )"
+          else
+            BODY="$(cat <<EOF
+          ## Cherry-pick from hotfix
+
+          Automatically cherry-picked from hotfix PR #${HOTFIX_PR}.
+
+          - Hotfix branch: \`${HOTFIX_BRANCH}\`
+          - Target: \`${TARGET_BRANCH}\`
+
+          > **do not merge** until the fix is confirmed on the release branch.
+          EOF
+          )"
+          fi
+
+          # Repos differ on which labels exist; make sure ours does
+          gh label create "$PR_LABEL" --color fbca04 2>/dev/null || true
+
+          gh pr create \
+            --base "$TARGET_BRANCH" \
+            --head "$PICK_BRANCH" \
+            --title "pick: cherry-pick ${HOTFIX_BRANCH#hotfix/} to ${TARGET_BRANCH}" \
+            --body "$BODY" \
+            --label "$PR_LABEL"
+
+      - name: Comment on hotfix PR
+        if: steps.cherry_pick.outputs.has_commits == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PICK_BRANCH: ${{ steps.parse.outputs.pick_branch }}
+          HAS_CONFLICTS: ${{ steps.cherry_pick.outputs.has_conflicts }}
+        run: |
+          # Find the pick PR number we just created
+          PICK_PR=$(gh pr list --head "$PICK_BRANCH" --json number --jq '.[0].number')
+
+          if [ "$HAS_CONFLICTS" = "true" ]; then
+            COMMENT="🍒 Cherry-pick PR #${PICK_PR} was created to ${TARGET_BRANCH}, but **has merge conflicts** that need manual resolution."
+          else
+            COMMENT="🍒 Cherry-pick PR #${PICK_PR} was automatically created to ${TARGET_BRANCH}. It is labeled *${PR_LABEL}*."
+          fi
+
+          gh pr comment "$HOTFIX_PR" --body "$COMMENT"
